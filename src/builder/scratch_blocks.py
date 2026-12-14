@@ -84,6 +84,15 @@ class BlockBuilder:
             y=y,
         )
 
+    def when_key_pressed(self, key_name: str, x: int = 40, y: int = 40) -> str:
+        return self._add(
+            "event_whenkeypressed",
+            fields={"KEY_OPTION": [key_name, None]},
+            top_level=True,
+            x=x,
+            y=y,
+        )
+
     # --- Motion ---
 
     def go_to_xy(self, x: float, y: float) -> str:
@@ -135,22 +144,18 @@ class BlockBuilder:
         return bid
 
     def say_for_secs(self, message: Any, secs: float) -> str:
-        """`message` can be a str literal or a reporter block ID (tuple ('block', id))."""
-        if isinstance(message, tuple) and message[0] == "block":
-            msg_input = [3, message[1], [10, "Hello!"]]
-            bid = self._add(
-                "looks_sayforsecs",
-                inputs={"MESSAGE": msg_input, "SECS": [1, [4, str(secs)]]},
-            )
-            self._attach_child(bid, message[1])
-            return bid
-        return self._add(
+        """`message` can be a str literal, var tuple, or reporter block tuple."""
+        bid = self._add(
             "looks_sayforsecs",
-            inputs={"MESSAGE": [1, [10, str(message)]], "SECS": [1, [4, str(secs)]]},
+            inputs={"SECS": [1, [4, str(secs)]]},
         )
+        self.blocks[bid]["inputs"]["MESSAGE"] = self._value_input(message, bid)
+        return bid
 
-    def say(self, message: str) -> str:
-        return self._add("looks_say", inputs={"MESSAGE": [1, [10, str(message)]]})
+    def say(self, message: Any) -> str:
+        bid = self._add("looks_say")
+        self.blocks[bid]["inputs"]["MESSAGE"] = self._value_input(message, bid)
+        return bid
 
     # --- Sound ---
 
@@ -169,6 +174,12 @@ class BlockBuilder:
     def broadcast(self, broadcast_name: str, broadcast_id: str) -> str:
         return self._add(
             "event_broadcast",
+            inputs={"BROADCAST_INPUT": [1, [11, broadcast_name, broadcast_id]]},
+        )
+
+    def broadcast_and_wait(self, broadcast_name: str, broadcast_id: str) -> str:
+        return self._add(
+            "event_broadcastandwait",
             inputs={"BROADCAST_INPUT": [1, [11, broadcast_name, broadcast_id]]},
         )
 
@@ -240,10 +251,10 @@ class BlockBuilder:
         self._attach_child(bid, menu_id)
         return bid
 
-    def ask_and_wait(self, question: str) -> str:
-        return self._add(
-            "sensing_askandwait", inputs={"QUESTION": [1, [10, str(question)]]}
-        )
+    def ask_and_wait(self, question: Any) -> str:
+        bid = self._add("sensing_askandwait")
+        self.blocks[bid]["inputs"]["QUESTION"] = self._value_input(question, bid)
+        return bid
 
     def answer(self) -> Tuple[str, str]:
         bid = self._add("sensing_answer")
@@ -251,23 +262,48 @@ class BlockBuilder:
 
     # --- Operators ---
 
-    def _value_input(self, val: Any, parent_id: str) -> List[Any]:
+    def _value_input(self, val: Any, parent_id: str, num: bool = False) -> List[Any]:
+        shadow_type = 4 if num else 10
         if isinstance(val, tuple):
             kind = val[0]
             if kind == "var":
                 _, var_name, var_id = val
-                return [3, [12, var_name, var_id], [10, ""]]
+                return [3, [12, var_name, var_id], [shadow_type, ""]]
             if kind == "block":
                 child_id = val[1]
                 self._attach_child(parent_id, child_id)
-                return [3, child_id, [10, ""]]
-        return [1, [10, str(val)]]
+                return [3, child_id, [shadow_type, ""]]
+        return [1, [shadow_type, str(val)]]
 
     def equals(self, left: Any, right: Any) -> str:
         bid = self._add("operator_equals")
         self.blocks[bid]["inputs"]["OPERAND1"] = self._value_input(left, bid)
         self.blocks[bid]["inputs"]["OPERAND2"] = self._value_input(right, bid)
         return bid
+
+    def gt(self, left: Any, right: Any) -> str:
+        bid = self._add("operator_gt")
+        self.blocks[bid]["inputs"]["OPERAND1"] = self._value_input(left, bid)
+        self.blocks[bid]["inputs"]["OPERAND2"] = self._value_input(right, bid)
+        return bid
+
+    def lt(self, left: Any, right: Any) -> str:
+        bid = self._add("operator_lt")
+        self.blocks[bid]["inputs"]["OPERAND1"] = self._value_input(left, bid)
+        self.blocks[bid]["inputs"]["OPERAND2"] = self._value_input(right, bid)
+        return bid
+
+    def add(self, left: Any, right: Any) -> Tuple[str, str]:
+        bid = self._add("operator_add")
+        self.blocks[bid]["inputs"]["NUM1"] = self._value_input(left, bid, num=True)
+        self.blocks[bid]["inputs"]["NUM2"] = self._value_input(right, bid, num=True)
+        return ("block", bid)
+
+    def multiply(self, left: Any, right: Any) -> Tuple[str, str]:
+        bid = self._add("operator_multiply")
+        self.blocks[bid]["inputs"]["NUM1"] = self._value_input(left, bid, num=True)
+        self.blocks[bid]["inputs"]["NUM2"] = self._value_input(right, bid, num=True)
+        return ("block", bid)
 
     def op_or(self, cond1_id: str, cond2_id: str) -> str:
         bid = self._add(
@@ -293,18 +329,56 @@ class BlockBuilder:
         self.blocks[bid]["inputs"]["STRING2"] = self._value_input(s2, bid)
         return ("block", bid)
 
-    # --- Variables ---
+    def letter_of(self, index: int, text: Any) -> Tuple[str, str]:
+        bid = self._add("operator_letter_of")
+        self.blocks[bid]["inputs"]["LETTER"] = [1, [6, str(index)]]
+        self.blocks[bid]["inputs"]["STRING"] = self._value_input(text, bid)
+        return ("block", bid)
+
+    def length_of(self, text: Any) -> Tuple[str, str]:
+        bid = self._add("operator_length")
+        self.blocks[bid]["inputs"]["STRING"] = self._value_input(text, bid)
+        return ("block", bid)
+
+    # --- Variables & Lists ---
 
     def set_variable(self, var_name: str, var_id: str, value: Any) -> str:
-        return self._add(
+        bid = self._add(
             "data_setvariableto",
-            inputs={"VALUE": [1, [10, str(value)]]},
             fields={"VARIABLE": [var_name, var_id]},
         )
+        self.blocks[bid]["inputs"]["VALUE"] = self._value_input(value, bid)
+        return bid
 
     def change_variable(self, var_name: str, var_id: str, delta: float) -> str:
         return self._add(
             "data_changevariableby",
             inputs={"VALUE": [1, [4, str(delta)]]},
             fields={"VARIABLE": [var_name, var_id]},
+        )
+
+    def delete_all_of_list(self, list_name: str, list_id: str) -> str:
+        return self._add(
+            "data_deletealloflist",
+            fields={"LIST": [list_name, list_id]},
+        )
+
+    def add_to_list(self, item: Any, list_name: str, list_id: str) -> str:
+        bid = self._add(
+            "data_addtolist",
+            fields={"LIST": [list_name, list_id]},
+        )
+        self.blocks[bid]["inputs"]["ITEM"] = self._value_input(item, bid)
+        return bid
+
+    def show_list(self, list_name: str, list_id: str) -> str:
+        return self._add(
+            "data_showlist",
+            fields={"LIST": [list_name, list_id]},
+        )
+
+    def hide_list(self, list_name: str, list_id: str) -> str:
+        return self._add(
+            "data_hidelist",
+            fields={"LIST": [list_name, list_id]},
         )

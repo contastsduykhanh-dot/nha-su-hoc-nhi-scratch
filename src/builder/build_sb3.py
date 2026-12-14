@@ -26,16 +26,32 @@ from src.data.levels import LEVELS, QUIZ_ITEMS, QuizItem, cell_center_scratch
 
 # Global variable definitions: (id, name, initial_value)
 VAR_LEVEL = ("var_man_choi", "Màn chơi", 1)
+VAR_SCORE = ("var_diem_so", "Điểm số", 0)
 VAR_ITEMS = ("var_vat_pham", "Vật phẩm", 0)
+VAR_HIGH_SCORE = ("var_diem_cao", "Điểm cao nhất", 0)
+VAR_SAVED_LEVEL = ("var_man_luu", "Màn đã lưu", 1)
+VAR_SAVED_SCORE = ("var_diem_luu", "Điểm đã lưu", 0)
+VAR_SAVED_ITEMS = ("var_vp_luu", "Vật phẩm đã lưu", 0)
+VAR_SAVE_CODE = ("var_ma_luu", "Mã lưu", "1-000-0")
+VAR_SCORE_STR = ("var_chuoi_diem", "Chuỗi điểm", "000")
 VAR_ASKING = ("var_dang_hoi", "Đang hỏi", 0)
+
+# Global list definition: (id, name, initial_items)
+LIST_SAVE_CODE = ("list_ma_luu", "Mã lưu tiến độ", ["1-000-0"])
 
 # Global broadcast definitions: (id, name)
 BC_START_LEVEL = ("bc_bat_dau_man", "bat_dau_man")
+BC_SAVE_PROGRESS = ("bc_luu_tien_do", "luu_tien_do")
 BC_VICTORY = ("bc_chien_thang", "chien_thang")
 BC_GAMEOVER = ("bc_thua_cuoc", "thua_cuoc")
 
 PLAYER_NAME = "Nhà sử học nhí"
 MOVE_SPEED = 4
+
+
+def _v(var_def: Tuple[str, str, Any]) -> Tuple[str, str, str]:
+    """Convert (id, name, init) tuple to BlockBuilder var reference ('var', name, id)."""
+    return ("var", var_def[1], var_def[0])
 
 
 class AssetRegistry:
@@ -96,21 +112,70 @@ def _build_stage(assets: AssetRegistry, sound_bank: dict) -> Dict[str, Any]:
         for name, (data, count, rate) in sound_bank.items()
     ]
 
+    # Stage handles centralized progress saving (`luu_tien_do`)
+    b = BlockBuilder(prefix="stage")
+    hat_save = b.when_broadcast_received(BC_SAVE_PROGRESS[1], BC_SAVE_PROGRESS[0], x=40, y=40)
+
+    # Pad score to 3 digits so save code has fixed format L-SSS-I (e.g., 2-050-3)
+    pad_score = b.if_else_block(
+        b.lt(_v(VAR_SCORE), "10"),
+        [b.set_variable(VAR_SCORE_STR[1], VAR_SCORE_STR[0], b.join("00", _v(VAR_SCORE)))],
+        [
+            b.if_else_block(
+                b.lt(_v(VAR_SCORE), "100"),
+                [b.set_variable(VAR_SCORE_STR[1], VAR_SCORE_STR[0], b.join("0", _v(VAR_SCORE)))],
+                [b.set_variable(VAR_SCORE_STR[1], VAR_SCORE_STR[0], _v(VAR_SCORE))],
+            )
+        ],
+    )
+
+    save_code_expr = b.join(
+        _v(VAR_LEVEL),
+        b.join("-", b.join(_v(VAR_SCORE_STR), b.join("-", _v(VAR_ITEMS)))),
+    )
+
+    b.attach_script(
+        hat_save,
+        [
+            b.set_variable(VAR_SAVED_LEVEL[1], VAR_SAVED_LEVEL[0], _v(VAR_LEVEL)),
+            b.set_variable(VAR_SAVED_SCORE[1], VAR_SAVED_SCORE[0], _v(VAR_SCORE)),
+            b.set_variable(VAR_SAVED_ITEMS[1], VAR_SAVED_ITEMS[0], _v(VAR_ITEMS)),
+            b.if_block(
+                b.gt(_v(VAR_SCORE), _v(VAR_HIGH_SCORE)),
+                [b.set_variable(VAR_HIGH_SCORE[1], VAR_HIGH_SCORE[0], _v(VAR_SCORE))],
+            ),
+            pad_score,
+            b.set_variable(VAR_SAVE_CODE[1], VAR_SAVE_CODE[0], save_code_expr),
+            b.delete_all_of_list(LIST_SAVE_CODE[1], LIST_SAVE_CODE[0]),
+            b.add_to_list(_v(VAR_SAVE_CODE), LIST_SAVE_CODE[1], LIST_SAVE_CODE[0]),
+        ],
+    )
+
+    all_vars = (
+        VAR_LEVEL,
+        VAR_SCORE,
+        VAR_ITEMS,
+        VAR_HIGH_SCORE,
+        VAR_SAVED_LEVEL,
+        VAR_SAVED_SCORE,
+        VAR_SAVED_ITEMS,
+        VAR_SAVE_CODE,
+        VAR_SCORE_STR,
+        VAR_ASKING,
+    )
+
     return {
         "isStage": True,
         "name": "Stage",
-        "variables": {
-            VAR_LEVEL[0]: [VAR_LEVEL[1], VAR_LEVEL[2]],
-            VAR_ITEMS[0]: [VAR_ITEMS[1], VAR_ITEMS[2]],
-            VAR_ASKING[0]: [VAR_ASKING[1], VAR_ASKING[2]],
-        },
-        "lists": {},
+        "variables": {vid: [vname, vinit] for vid, vname, vinit in all_vars},
+        "lists": {LIST_SAVE_CODE[0]: [LIST_SAVE_CODE[1], list(LIST_SAVE_CODE[2])]},
         "broadcasts": {
             BC_START_LEVEL[0]: BC_START_LEVEL[1],
+            BC_SAVE_PROGRESS[0]: BC_SAVE_PROGRESS[1],
             BC_VICTORY[0]: BC_VICTORY[1],
             BC_GAMEOVER[0]: BC_GAMEOVER[1],
         },
-        "blocks": {},
+        "blocks": b.blocks,
         "comments": {},
         "currentCostume": 0,
         "costumes": backdrops,
@@ -124,6 +189,24 @@ def _build_stage(assets: AssetRegistry, sound_bank: dict) -> Dict[str, Any]:
     }
 
 
+def _place_player_for_current_level(
+    b: BlockBuilder,
+    start1: Tuple[int, int],
+    start2: Tuple[int, int],
+    start3: Tuple[int, int],
+    switch_backdrop: bool = True,
+) -> str:
+    """Return an if-else block placing the player (and optionally switching backdrop) for VAR_LEVEL."""
+    body1 = ([b.switch_backdrop_to("man_1")] if switch_backdrop else []) + [b.go_to_xy(*start1)]
+    body2 = ([b.switch_backdrop_to("man_2")] if switch_backdrop else []) + [b.go_to_xy(*start2)]
+    body3 = ([b.switch_backdrop_to("man_3")] if switch_backdrop else []) + [b.go_to_xy(*start3)]
+    return b.if_else_block(
+        b.equals(_v(VAR_LEVEL), "1"),
+        body1,
+        [b.if_else_block(b.equals(_v(VAR_LEVEL), "2"), body2, body3)],
+    )
+
+
 def _build_player(assets: AssetRegistry, sound_bank: dict, layer_order: int) -> Dict[str, Any]:
     starts: List[Tuple[int, int]] = [
         cell_center_scratch(lvl, *lvl.start_cell) for lvl in LEVELS
@@ -131,10 +214,6 @@ def _build_player(assets: AssetRegistry, sound_bank: dict, layer_order: int) -> 
     start1, start2, start3 = starts
 
     b = BlockBuilder(prefix="player")
-
-    var_level = ("var", VAR_LEVEL[1], VAR_LEVEL[0])
-    var_items = ("var", VAR_ITEMS[1], VAR_ITEMS[0])
-    var_asking = ("var", VAR_ASKING[1], VAR_ASKING[0])
 
     # Movement helper branches (arrow keys + WASD)
     move_right = b.if_block(
@@ -155,23 +234,12 @@ def _build_player(assets: AssetRegistry, sound_bank: dict, layer_order: int) -> 
     )
 
     # Touching black wall (#000000) -> return to current level's start position
-    return_to_start = b.if_else_block(
-        b.equals(var_level, "1"),
-        [b.go_to_xy(*start1)],
-        [
-            b.if_else_block(
-                b.equals(var_level, "2"),
-                [b.go_to_xy(*start2)],
-                [b.go_to_xy(*start3)],
-            )
-        ],
-    )
     black_wall_check = b.if_block(
         b.touching_color("#000000"),
         [
             b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "1"),
             b.play_sound("bump"),
-            return_to_start,
+            _place_player_for_current_level(b, start1, start2, start3, switch_backdrop=False),
             b.say_for_secs("Chạm cạnh màu đen rồi! Quay về vị trí xuất phát nhé!", 1.0),
             b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "0"),
         ],
@@ -179,21 +247,33 @@ def _build_player(assets: AssetRegistry, sound_bank: dict, layer_order: int) -> 
 
     # Touching red finish edge (#FF0000) -> "Hết màn 1" / "Hết màn 2" / Victory backdrop
     victory_msg = b.join(
-        "Chiến thắng! Em đã hoàn thành 3 màn và thu thập ",
-        b.join(var_items, "/9 vật phẩm lịch sử Ngô Quyền!"),
+        "Chiến thắng! Tổng điểm: ",
+        b.join(
+            _v(VAR_SCORE),
+            b.join(
+                " (Kỷ lục: ",
+                b.join(
+                    _v(VAR_HIGH_SCORE),
+                    b.join(") | Vật phẩm: ", b.join(_v(VAR_ITEMS), "/9!")),
+                ),
+            ),
+        ),
     )
     red_finish_check = b.if_block(
         b.touching_color("#FF0000"),
         [
             b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "1"),
             b.if_else_block(
-                b.equals(var_level, "1"),
+                b.equals(_v(VAR_LEVEL), "1"),
                 [
                     b.play_sound("level_up"),
-                    b.say_for_secs(
-                        "Hết màn 1! Chuẩn bị sang Màn 2: Trận Bạch Đằng năm 938!", 2.5
-                    ),
+                    b.change_variable(VAR_SCORE[1], VAR_SCORE[0], 20),
                     b.set_variable(VAR_LEVEL[1], VAR_LEVEL[0], "2"),
+                    b.broadcast_and_wait(BC_SAVE_PROGRESS[1], BC_SAVE_PROGRESS[0]),
+                    b.say_for_secs(
+                        "Hết màn 1! (+20 điểm, đã tự động lưu tiến độ). Sang Màn 2: Trận Bạch Đằng 938!",
+                        2.5,
+                    ),
                     b.switch_backdrop_to("man_2"),
                     b.go_to_xy(*start2),
                     b.broadcast(BC_START_LEVEL[1], BC_START_LEVEL[0]),
@@ -201,13 +281,16 @@ def _build_player(assets: AssetRegistry, sound_bank: dict, layer_order: int) -> 
                 ],
                 [
                     b.if_else_block(
-                        b.equals(var_level, "2"),
+                        b.equals(_v(VAR_LEVEL), "2"),
                         [
                             b.play_sound("level_up"),
-                            b.say_for_secs(
-                                "Hết màn 2! Chuẩn bị sang Màn 3: Ngô Vương lên ngôi!", 2.5
-                            ),
+                            b.change_variable(VAR_SCORE[1], VAR_SCORE[0], 20),
                             b.set_variable(VAR_LEVEL[1], VAR_LEVEL[0], "3"),
+                            b.broadcast_and_wait(BC_SAVE_PROGRESS[1], BC_SAVE_PROGRESS[0]),
+                            b.say_for_secs(
+                                "Hết màn 2! (+20 điểm, đã tự động lưu tiến độ). Sang Màn 3: Ngô Vương lên ngôi!",
+                                2.5,
+                            ),
                             b.switch_backdrop_to("man_3"),
                             b.go_to_xy(*start3),
                             b.broadcast(BC_START_LEVEL[1], BC_START_LEVEL[0]),
@@ -215,6 +298,8 @@ def _build_player(assets: AssetRegistry, sound_bank: dict, layer_order: int) -> 
                         ],
                         [
                             b.play_sound("victory"),
+                            b.change_variable(VAR_SCORE[1], VAR_SCORE[0], 50),
+                            b.broadcast_and_wait(BC_SAVE_PROGRESS[1], BC_SAVE_PROGRESS[0]),
                             b.switch_backdrop_to("chien_thang"),
                             b.broadcast(BC_VICTORY[1], BC_VICTORY[0]),
                             b.go_to_xy(-170, -110),
@@ -227,7 +312,60 @@ def _build_player(assets: AssetRegistry, sound_bank: dict, layer_order: int) -> 
         ],
     )
 
-    # Main game loop
+    # Auto-resume prompt on Green Flag when saved progress exists
+    resume_prompt = b.join(
+        "Đã nhớ tiến độ: Màn ",
+        b.join(
+            _v(VAR_SAVED_LEVEL),
+            b.join(
+                " | Điểm: ",
+                b.join(
+                    _v(VAR_SAVED_SCORE),
+                    b.join(
+                        " (Kỷ lục: ",
+                        b.join(
+                            _v(VAR_HIGH_SCORE),
+                            "). Nhập 1 để Tiếp tục, 2 để Chơi mới từ Màn 1:",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    has_saved_progress = b.op_or(
+        b.gt(_v(VAR_SAVED_LEVEL), "1"),
+        b.gt(_v(VAR_SAVED_SCORE), "0"),
+    )
+
+    startup_load = b.if_else_block(
+        has_saved_progress,
+        [
+            b.ask_and_wait(resume_prompt),
+            b.if_else_block(
+                b.equals(b.answer(), "2"),
+                [
+                    b.set_variable(VAR_LEVEL[1], VAR_LEVEL[0], "1"),
+                    b.set_variable(VAR_SCORE[1], VAR_SCORE[0], "0"),
+                    b.set_variable(VAR_ITEMS[1], VAR_ITEMS[0], "0"),
+                    b.broadcast_and_wait(BC_SAVE_PROGRESS[1], BC_SAVE_PROGRESS[0]),
+                ],
+                [
+                    b.set_variable(VAR_LEVEL[1], VAR_LEVEL[0], _v(VAR_SAVED_LEVEL)),
+                    b.set_variable(VAR_SCORE[1], VAR_SCORE[0], _v(VAR_SAVED_SCORE)),
+                    b.set_variable(VAR_ITEMS[1], VAR_ITEMS[0], _v(VAR_SAVED_ITEMS)),
+                ],
+            ),
+        ],
+        [
+            b.set_variable(VAR_LEVEL[1], VAR_LEVEL[0], "1"),
+            b.set_variable(VAR_SCORE[1], VAR_SCORE[0], "0"),
+            b.set_variable(VAR_ITEMS[1], VAR_ITEMS[0], "0"),
+            b.broadcast_and_wait(BC_SAVE_PROGRESS[1], BC_SAVE_PROGRESS[0]),
+        ],
+    )
+
+    # Main game loop on Green Flag
     hat_main = b.when_flag_clicked(x=40, y=40)
     b.attach_script(
         hat_main,
@@ -236,16 +374,20 @@ def _build_player(assets: AssetRegistry, sound_bank: dict, layer_order: int) -> 
             b.set_size_to(100),
             b.show(),
             b.go_to_front(),
-            b.set_variable(VAR_LEVEL[1], VAR_LEVEL[0], "1"),
-            b.set_variable(VAR_ITEMS[1], VAR_ITEMS[0], "0"),
-            b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "0"),
-            b.switch_backdrop_to("man_1"),
-            b.go_to_xy(*start1),
+            b.hide_list(LIST_SAVE_CODE[1], LIST_SAVE_CODE[0]),
+            b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "1"),
+            startup_load,
+            _place_player_for_current_level(b, start1, start2, start3, switch_backdrop=True),
             b.broadcast(BC_START_LEVEL[1], BC_START_LEVEL[0]),
+            b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "0"),
+            b.say_for_secs(
+                "Dùng phím mũi tên (hoặc WASD) đi trong mê cung. Nhấn L xem mã lưu, N nhập mã lưu!",
+                2.8,
+            ),
             b.forever(
                 [
                     b.if_block(
-                        b.equals(var_asking, "0"),
+                        b.equals(_v(VAR_ASKING), "0"),
                         [
                             move_right,
                             move_left,
@@ -260,21 +402,112 @@ def _build_player(assets: AssetRegistry, sound_bank: dict, layer_order: int) -> 
         ],
     )
 
-    # Parallel welcome message so player can start moving immediately
-    hat_welcome = b.when_flag_clicked(x=460, y=40)
+    # Press L -> Save progress & show copyable Save Code list
+    hat_save_key = b.when_key_pressed("l", x=480, y=40)
+    save_msg = b.join(
+        "Mã lưu tiến độ: ",
+        b.join(
+            _v(VAR_SAVE_CODE),
+            " (Copy ở khung 'Mã lưu tiến độ', hoặc chọn Tập tin -> Lưu về máy tính để lần sau tự nhớ!)",
+        ),
+    )
     b.attach_script(
-        hat_welcome,
+        hat_save_key,
         [
-            b.wait(0.1),
-            b.say_for_secs(
-                "Nhà sử học nhí sẵn sàng! Dùng phím mũi tên (hoặc WASD) thu thập vật phẩm về Ngô Quyền nhé!",
-                3.0,
+            b.if_block(
+                b.equals(_v(VAR_ASKING), "0"),
+                [
+                    b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "1"),
+                    b.broadcast_and_wait(BC_SAVE_PROGRESS[1], BC_SAVE_PROGRESS[0]),
+                    b.show_list(LIST_SAVE_CODE[1], LIST_SAVE_CODE[0]),
+                    b.say_for_secs(save_msg, 5.5),
+                    b.hide_list(LIST_SAVE_CODE[1], LIST_SAVE_CODE[0]),
+                    b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "0"),
+                ],
+            )
+        ],
+    )
+
+    # Press N -> Load progress from a 7-char Save Code (format: L-SSS-I, e.g. 2-050-3)
+    hat_load_key = b.when_key_pressed("n", x=480, y=320)
+    valid_level_char = b.op_or(
+        b.equals(b.letter_of(1, b.answer()), "1"),
+        b.op_or(
+            b.equals(b.letter_of(1, b.answer()), "2"),
+            b.equals(b.letter_of(1, b.answer()), "3"),
+        ),
+    )
+    valid_format = b.op_and(
+        b.equals(b.length_of(b.answer()), "7"),
+        b.op_and(
+            b.equals(b.letter_of(2, b.answer()), "-"),
+            b.op_and(
+                b.equals(b.letter_of(6, b.answer()), "-"),
+                valid_level_char,
             ),
+        ),
+    )
+    parsed_score = b.add(
+        b.add(
+            b.multiply(b.letter_of(3, b.answer()), "100"),
+            b.multiply(b.letter_of(4, b.answer()), "10"),
+        ),
+        b.multiply(b.letter_of(5, b.answer()), "1"),
+    )
+    parsed_items = b.multiply(b.letter_of(7, b.answer()), "1")
+    loaded_msg = b.join(
+        "Đã khôi phục thành công: Màn ",
+        b.join(
+            _v(VAR_LEVEL),
+            b.join(" | Điểm: ", b.join(_v(VAR_SCORE), b.join(" | Vật phẩm: ", _v(VAR_ITEMS)))),
+        ),
+    )
+    b.attach_script(
+        hat_load_key,
+        [
+            b.if_block(
+                b.equals(_v(VAR_ASKING), "0"),
+                [
+                    b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "1"),
+                    b.ask_and_wait(
+                        "Nhập mã lưu tiến độ (VD: 2-050-3 = Màn 2, 50 điểm, 3 vật phẩm). Để trống để hủy:"
+                    ),
+                    b.if_else_block(
+                        valid_format,
+                        [
+                            b.set_variable(
+                                VAR_LEVEL[1], VAR_LEVEL[0], b.letter_of(1, b.answer())
+                            ),
+                            b.set_variable(VAR_SCORE[1], VAR_SCORE[0], parsed_score),
+                            b.set_variable(VAR_ITEMS[1], VAR_ITEMS[0], parsed_items),
+                            b.broadcast_and_wait(BC_SAVE_PROGRESS[1], BC_SAVE_PROGRESS[0]),
+                            _place_player_for_current_level(
+                                b, start1, start2, start3, switch_backdrop=True
+                            ),
+                            b.broadcast(BC_START_LEVEL[1], BC_START_LEVEL[0]),
+                            b.play_sound("level_up"),
+                            b.say_for_secs(loaded_msg, 2.5),
+                        ],
+                        [
+                            b.if_block(
+                                b.gt(b.length_of(b.answer()), "0"),
+                                [
+                                    b.say_for_secs(
+                                        "Mã lưu chưa đúng định dạng! Ví dụ hợp lệ: 2-050-3 (Màn-Điểm3chữsố-VậtPhẩm).",
+                                        3.0,
+                                    )
+                                ],
+                            )
+                        ],
+                    ),
+                    b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "0"),
+                ],
+            )
         ],
     )
 
     # Hide player on Game Over screen
-    hat_gameover = b.when_broadcast_received(BC_GAMEOVER[1], BC_GAMEOVER[0], x=460, y=220)
+    hat_gameover = b.when_broadcast_received(BC_GAMEOVER[1], BC_GAMEOVER[0], x=480, y=720)
     b.attach_script(hat_gameover, [b.hide()])
 
     costumes = [
@@ -319,8 +552,6 @@ def _build_item_sprite(
     ix, iy = cell_center_scratch(level, *item.cell)
 
     b = BlockBuilder(prefix=item.id)
-    var_level = ("var", VAR_LEVEL[1], VAR_LEVEL[0])
-    var_asking = ("var", VAR_ASKING[1], VAR_ASKING[0])
 
     # Hide on green flag until level broadcast arrives
     hat_flag = b.when_flag_clicked(x=40, y=40)
@@ -333,7 +564,7 @@ def _build_item_sprite(
     )
 
     quiz_flow = b.if_block(
-        b.op_and(b.touching_object(PLAYER_NAME), b.equals(var_asking, "0")),
+        b.op_and(b.touching_object(PLAYER_NAME), b.equals(_v(VAR_ASKING), "0")),
         [
             b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "1"),
             b.ask_and_wait(item.question),
@@ -342,7 +573,9 @@ def _build_item_sprite(
                 [
                     b.play_sound("correct"),
                     b.change_variable(VAR_ITEMS[1], VAR_ITEMS[0], 1),
-                    b.say_for_secs(item.correct_msg, 2.5),
+                    b.change_variable(VAR_SCORE[1], VAR_SCORE[0], 10),
+                    b.broadcast_and_wait(BC_SAVE_PROGRESS[1], BC_SAVE_PROGRESS[0]),
+                    b.say_for_secs(f"+10 điểm! {item.correct_msg}", 2.5),
                     b.hide(),
                     b.set_variable(VAR_ASKING[1], VAR_ASKING[0], "0"),
                     b.stop("this script"),
@@ -364,7 +597,7 @@ def _build_item_sprite(
         [
             b.stop("other scripts in sprite"),
             b.if_else_block(
-                b.equals(var_level, str(item.level)),
+                b.equals(_v(VAR_LEVEL), str(item.level)),
                 [
                     b.go_to_xy(ix, iy),
                     b.show(),
@@ -411,54 +644,42 @@ def _build_item_sprite(
 
 
 def _build_monitors() -> List[Dict[str, Any]]:
+    def _var_mon(var_def, x, y, visible):
+        return {
+            "id": var_def[0],
+            "mode": "default",
+            "opcode": "data_variable",
+            "params": {"VARIABLE": var_def[1]},
+            "spriteName": None,
+            "value": var_def[2],
+            "width": 0,
+            "height": 0,
+            "x": x,
+            "y": y,
+            "visible": visible,
+            "sliderMin": 0,
+            "sliderMax": 100,
+            "isDiscrete": True,
+        }
+
     return [
+        _var_mon(VAR_LEVEL, 6, 8, True),
+        _var_mon(VAR_SCORE, 372, 8, True),
+        _var_mon(VAR_ITEMS, 6, 40, False),
+        _var_mon(VAR_HIGH_SCORE, 340, 40, False),
+        _var_mon(VAR_SAVE_CODE, 6, 70, False),
         {
-            "id": VAR_LEVEL[0],
-            "mode": "default",
-            "opcode": "data_variable",
-            "params": {"VARIABLE": VAR_LEVEL[1]},
+            "id": LIST_SAVE_CODE[0],
+            "mode": "list",
+            "opcode": "data_listcontents",
+            "params": {"LIST": LIST_SAVE_CODE[1]},
             "spriteName": None,
-            "value": VAR_LEVEL[2],
-            "width": 0,
-            "height": 0,
-            "x": 6,
-            "y": 6,
-            "visible": True,
-            "sliderMin": 0,
-            "sliderMax": 100,
-            "isDiscrete": True,
-        },
-        {
-            "id": VAR_ITEMS[0],
-            "mode": "default",
-            "opcode": "data_variable",
-            "params": {"VARIABLE": VAR_ITEMS[1]},
-            "spriteName": None,
-            "value": VAR_ITEMS[2],
-            "width": 0,
-            "height": 0,
-            "x": 374,
-            "y": 6,
-            "visible": True,
-            "sliderMin": 0,
-            "sliderMax": 100,
-            "isDiscrete": True,
-        },
-        {
-            "id": VAR_ASKING[0],
-            "mode": "default",
-            "opcode": "data_variable",
-            "params": {"VARIABLE": VAR_ASKING[1]},
-            "spriteName": None,
-            "value": VAR_ASKING[2],
-            "width": 0,
-            "height": 0,
-            "x": 6,
-            "y": 36,
+            "value": list(LIST_SAVE_CODE[2]),
+            "width": 170,
+            "height": 80,
+            "x": 155,
+            "y": 255,
             "visible": False,
-            "sliderMin": 0,
-            "sliderMax": 100,
-            "isDiscrete": True,
         },
     ]
 

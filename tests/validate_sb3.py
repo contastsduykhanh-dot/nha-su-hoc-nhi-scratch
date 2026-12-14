@@ -171,8 +171,15 @@ def validate_sb3_archive(sb3_path: Path) -> None:
         backdrop_names = {c["name"] for c in stage["costumes"]}
         assert {"man_1", "man_2", "man_3", "chien_thang", "thua_cuoc"}.issubset(backdrop_names)
         global_var_ids = set(stage["variables"].keys())
+        global_list_ids = set(stage["lists"].keys())
         global_bc_ids = set(stage["broadcasts"].keys())
         sprite_names = {t["name"] for t in targets if not t["isStage"]}
+
+        assert {"var_man_choi", "var_diem_so", "var_diem_cao", "var_man_luu", "var_diem_luu", "var_ma_luu"}.issubset(
+            global_var_ids
+        ), "Missing score/save persistence variables on Stage!"
+        assert "list_ma_luu" in global_list_ids, "Missing save code list on Stage!"
+        assert "bc_luu_tien_do" in global_bc_ids, "Missing luu_tien_do broadcast!"
 
         layer_orders = set()
         found_black_check = False
@@ -180,6 +187,8 @@ def validate_sb3_archive(sb3_path: Path) -> None:
         found_het_man_1 = False
         found_victory_switch = False
         found_wrong_stop_all = False
+        found_save_key = False
+        found_load_key = False
 
         for target in targets:
             lo = target["layerOrder"]
@@ -245,6 +254,12 @@ def validate_sb3_archive(sb3_path: Path) -> None:
                             elif item[0] == 11:
                                 assert item[2] in global_bc_ids, f"Unknown broadcast {item[2]}"
 
+                # Check list field references
+                if "LIST" in blk["fields"]:
+                    assert blk["fields"]["LIST"][1] in global_list_ids, (
+                        f"Unknown list {blk['fields']['LIST']}"
+                    )
+
                 # Semantic checks on opcodes
                 op = blk["opcode"]
                 if op == "sensing_touchingcolor":
@@ -273,6 +288,12 @@ def validate_sb3_archive(sb3_path: Path) -> None:
                 elif op == "control_stop":
                     if blk["fields"]["STOP_OPTION"][0] == "all" and target["name"].startswith("VP"):
                         found_wrong_stop_all = True
+                elif op == "event_whenkeypressed":
+                    k = blk["fields"]["KEY_OPTION"][0]
+                    if k == "l":
+                        found_save_key = True
+                    elif k == "n":
+                        found_load_key = True
 
         assert layer_orders == set(range(len(targets))), "layerOrders must be contiguous 0..N-1"
         assert found_black_check, "Missing #000000 black wall detection!"
@@ -280,6 +301,7 @@ def validate_sb3_archive(sb3_path: Path) -> None:
         assert found_het_man_1, "Missing 'Hết màn 1' message!"
         assert found_victory_switch, "Missing switch to 'chien_thang' victory backdrop!"
         assert found_wrong_stop_all, "Missing stop-all on wrong quiz answer!"
+        assert found_save_key and found_load_key, "Missing L (save) / N (load) key handlers!"
 
     print(f"[PASS] Scratch 3.0 .sb3 structure, assets, audio, color safety & logic verified: {sb3_path}")
 

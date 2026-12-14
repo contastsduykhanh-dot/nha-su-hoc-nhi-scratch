@@ -19,6 +19,12 @@ Dự án Scratch 3.0 tương tác **Nhà sử học nhí** theo chủ đề anh 
    - Khi chạm vào vật phẩm, nhân vật tạm dừng di chuyển và hiện câu hỏi trắc nghiệm **A / B / C** (không phân biệt hoa/thường).
    - **Trả lời đúng**: Cộng điểm `Vật phẩm`, phát nhạc chúc mừng, hiển thị thông tin lịch sử ngắn gọn, ẩn vật phẩm và **tiếp tục chơi**.
    - **Trả lời sai**: Phát âm thanh báo sai, **giải thích chi tiết vì sao sai và đáp án đúng là gì**, chuyển sang màn hình `Dừng chơi` (`thua_cuoc`) và **dừng trò chơi (`stop all`)**.
+5. **Tính điểm & Lưu tiến độ (Màn chơi, Điểm số, Kỷ lục)**:
+   - **Tính điểm**: `+10 điểm` mỗi vật phẩm trả lời đúng, `+20 điểm` khi qua Màn 1 / Màn 2, `+50 điểm` khi chiến thắng Màn 3; tự động cập nhật `Điểm cao nhất`.
+   - **Tự động nhớ tiến độ (Checkpoint)**: Mỗi khi thu thập vật phẩm hoặc qua màn, hệ thống tự động lưu `Màn đã lưu`, `Điểm đã lưu`, `Vật phẩm đã lưu` và tạo **Mã lưu** dạng `Màn-Điểm3chữsố-VậtPhẩm` (VD: `2-050-3`). Khi nhấn lại **Lá cờ xanh** (hoặc khi mở lại file `.sb3` sau khi chọn *Tập tin → Lưu về máy tính* trong Scratch), trò chơi sẽ tự động hỏi **Tiếp tục** hay **Chơi mới**.
+   - **Lưu / Khôi phục bằng Mã lưu**:
+     - Nhấn phím **`L`**: Hiện khung `Mã lưu tiến độ` để sao chép mã.
+     - Nhấn phím **`N`**: Nhập mã lưu (VD: `2-050-3`) để khôi phục ngay đúng Màn chơi, Điểm số và số Vật phẩm.
 
 ---
 
