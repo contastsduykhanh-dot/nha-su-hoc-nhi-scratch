@@ -1,0 +1,65 @@
+name: Package Scratch 3.0 (.sb3)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-package-sb3:
+    name: Build, Validate & Package nha-su-hoc-nhi.sb3
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Scratch 3.0 (.sb3) project
+        run: python3 src/builder/build_sb3.py
+
+      - name: Validate .sb3 structure, mazes, clearance & color safety
+        run: python3 tests/validate_sb3.py
+
+      - name: Show generated .sb3 package contents
+        run: |
+          ls -lh dist/nha-su-hoc-nhi.sb3
+          unzip -l dist/nha-su-hoc-nhi.sb3
+
+      - name: Upload .sb3 Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nha-su-hoc-nhi-sb3
+          path: dist/nha-su-hoc-nhi.sb3
+          retention-days: 90
+
+      - name: Publish .sb3 to GitHub Release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            TITLE="Nhà sử học nhí ${TAG}"
+          else
+            TAG="latest"
+            TITLE="Nhà sử học nhí (Bản đóng gói .sb3 mới nhất)"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/nha-su-hoc-nhi.sb3 --clobber
+          else
+            gh release create "$TAG" dist/nha-su-hoc-nhi.sb3 \
+              --title "$TITLE" \
+              --notes "Gói dự án Scratch 3.0 **Nhà sử học nhí** (Mê cung lịch sử Ngô Quyền - 3 màn chơi), được biên dịch và kiểm thử tự động bởi GitHub Actions. Tải file \`nha-su-hoc-nhi.sb3\` rồi mở bằng Scratch 3.0 (File -> Load from your computer)."
+          fi
